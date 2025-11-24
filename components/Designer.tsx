@@ -59,9 +59,10 @@ export const Designer: React.FC<DesignerProps> = ({ onSaveAsset }) => {
       
       // Auto-save removed. User must explicitly click "Accept".
 
-    } catch (error) {
+    } catch (error: any) {
       console.error("Generation failed", error);
-      alert("Generation failed. Please try again.");
+      const msg = error.message || "Unknown error occurred";
+      alert(`Generation failed: ${msg}`);
     } finally {
       setIsGenerating(false);
     }

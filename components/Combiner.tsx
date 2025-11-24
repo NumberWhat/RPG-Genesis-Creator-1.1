@@ -70,9 +70,10 @@ export const Combiner: React.FC<CombinerProps> = ({ assets, onAddAsset, onDelete
       const mimeType = getMimeTypeFromBase64(base64Data);
       setResultImage(`data:${mimeType};base64,${base64Data}`);
 
-    } catch (error) {
+    } catch (error: any) {
       console.error("Combination failed", error);
-      alert("Failed to combine assets. Try fewer assets or a simpler prompt.");
+      const msg = error.message || "Unknown error occurred";
+      alert(`Combination failed: ${msg}`);
     } finally {
       setIsGenerating(false);
     }

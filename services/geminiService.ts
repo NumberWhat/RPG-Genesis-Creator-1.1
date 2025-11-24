@@ -2,14 +2,31 @@ import { GoogleGenAI } from "@google/genai";
 import { ArtStyle } from "../types";
 
 const getAiClient = () => {
-  // Priority: 1. User Custom Key (localStorage), 2. Environment Variable
+  // Priority 1: User Custom Key (localStorage)
   const customKey = localStorage.getItem('rpg_genesis_api_key');
-  const apiKey = customKey || process.env.API_KEY;
-
-  if (!apiKey) {
-    throw new Error("API Key not found. Please set a custom API Key in Settings or configure the environment.");
+  if (customKey) {
+    return new GoogleGenAI({ apiKey: customKey });
   }
-  return new GoogleGenAI({ apiKey });
+
+  // Priority 2: Vite Environment Variable (Standard for Vercel/Vite)
+  // Ensure your Vercel environment variable is named VITE_API_KEY
+  if (import.meta.env.VITE_API_KEY) {
+    return new GoogleGenAI({ apiKey: import.meta.env.VITE_API_KEY });
+  }
+
+  // Priority 3: Process Env (Safe Access fallback)
+  // We check if process is defined to avoid crashes in browser
+  try {
+    // @ts-ignore
+    if (typeof process !== 'undefined' && process.env && process.env.API_KEY) {
+      // @ts-ignore
+      return new GoogleGenAI({ apiKey: process.env.API_KEY });
+    }
+  } catch (e) {
+    // Ignore process access errors
+  }
+
+  throw new Error("API Key not found. Please set a custom API Key in Settings.");
 };
 
 const getStylePrompt = (style: ArtStyle): string => {
