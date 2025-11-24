@@ -1,5 +1,7 @@
+
 import { GoogleGenAI } from "@google/genai";
 import { ArtStyle } from "../types";
+import { logger } from "./logger";
 
 const getAiClient = () => {
   // Priority 1: User Custom Key (localStorage)
@@ -9,13 +11,11 @@ const getAiClient = () => {
   }
 
   // Priority 2: Vite Environment Variable (Standard for Vercel/Vite)
-  // Ensure your Vercel environment variable is named VITE_API_KEY
   if (import.meta.env.VITE_API_KEY) {
     return new GoogleGenAI({ apiKey: import.meta.env.VITE_API_KEY });
   }
 
   // Priority 3: Process Env (Safe Access fallback)
-  // We check if process is defined to avoid crashes in browser
   try {
     // @ts-ignore
     if (typeof process !== 'undefined' && process.env && process.env.API_KEY) {
@@ -26,7 +26,9 @@ const getAiClient = () => {
     // Ignore process access errors
   }
 
-  throw new Error("API Key not found. Please set a custom API Key in Settings.");
+  const errorMsg = "API Key not found. Please set a custom API Key in Settings.";
+  logger.error(errorMsg);
+  throw new Error(errorMsg);
 };
 
 const getStylePrompt = (style: ArtStyle): string => {
@@ -52,57 +54,69 @@ export const generateAssetImage = async (
   style: ArtStyle = ArtStyle.WESTERN,
   baseImage?: { data: string; mimeType: string } | null
 ): Promise<string> => {
-  const ai = getAiClient();
-  
-  // Use gemini-2.5-flash-image for better availability and permission handling
-  const model = 'gemini-2.5-flash-image';
+  try {
+    logger.info("Starting Asset Generation", { prompt, aspectRatio, style, hasBaseImage: !!baseImage });
+    
+    const ai = getAiClient();
+    const model = 'gemini-2.5-flash-image';
+    const styleContext = getStylePrompt(style);
+    const fullPrompt = `${styleContext} ${prompt}`;
 
-  const styleContext = getStylePrompt(style);
-  const fullPrompt = `${styleContext} ${prompt}`;
+    let contents: any = {};
 
-  let contents: any = {};
-
-  if (baseImage) {
-    // Image-to-Image or Editing context
-    contents = {
-      parts: [
-        {
-          text: fullPrompt
-        },
-        {
-          inlineData: {
-            mimeType: baseImage.mimeType,
-            data: baseImage.data
+    if (baseImage) {
+      // Image-to-Image or Editing context
+      contents = {
+        parts: [
+          { text: fullPrompt },
+          {
+            inlineData: {
+              mimeType: baseImage.mimeType,
+              data: baseImage.data
+            }
           }
-        }
-      ]
-    };
-  } else {
-    // Text-to-Image
-    contents = {
-      parts: [{ text: fullPrompt }]
-    };
-  }
+        ]
+      };
+    } else {
+      // Text-to-Image
+      contents = {
+        parts: [{ text: fullPrompt }]
+      };
+    }
 
-  const response = await ai.models.generateContent({
-    model,
-    contents,
-    config: {
-      imageConfig: {
-        aspectRatio: aspectRatio,
-        // imageSize is not supported in gemini-2.5-flash-image
+    logger.info("Sending request to Gemini", { model });
+
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        imageConfig: {
+          aspectRatio: aspectRatio,
+        }
+      }
+    });
+
+    // Extract image
+    for (const part of response.candidates?.[0]?.content?.parts || []) {
+      if (part.inlineData) {
+        logger.success("Asset Generation Successful");
+        return part.inlineData.data;
       }
     }
-  });
 
-  // Extract image
-  for (const part of response.candidates?.[0]?.content?.parts || []) {
-    if (part.inlineData) {
-      return part.inlineData.data;
-    }
+    const noDataError = "No image data received from Gemini.";
+    logger.error(noDataError, { response });
+    throw new Error(noDataError);
+
+  } catch (error: any) {
+    // Log the full error structure for debugging
+    logger.error("Gemini Generation Error", { 
+      message: error.message, 
+      status: error.status, 
+      details: error 
+    });
+    throw error;
   }
-
-  throw new Error("No image data received from Gemini.");
 };
 
 /**
@@ -114,49 +128,67 @@ export const generateCompositeImage = async (
   aspectRatio: string = "4:3",
   style: ArtStyle = ArtStyle.WESTERN
 ): Promise<string> => {
-  const ai = getAiClient();
-  const model = 'gemini-2.5-flash-image';
+  try {
+    logger.info("Starting Composition Generation", { 
+      prompt, 
+      assetCount: referenceImages.length, 
+      aspectRatio, 
+      style 
+    });
 
-  const styleContext = getStylePrompt(style);
+    const ai = getAiClient();
+    const model = 'gemini-2.5-flash-image';
+    const styleContext = getStylePrompt(style);
 
-  // Construct the prompt to explain the references
-  let systemContext = `You are an expert RPG concept artist. Create an image in ${styleContext}. Combine the following reference images into a single cohesive illustration.\n`;
-  
-  referenceImages.forEach((img, index) => {
-    systemContext += `[Reference Image ${index + 1}]: Type: ${img.type}, Name: ${img.name}.\n`;
-  });
+    let systemContext = `You are an expert RPG concept artist. Create an image in ${styleContext}. Combine the following reference images into a single cohesive illustration.\n`;
+    
+    referenceImages.forEach((img, index) => {
+      systemContext += `[Reference Image ${index + 1}]: Type: ${img.type}, Name: ${img.name}.\n`;
+    });
 
-  systemContext += `\nUser Instruction: ${prompt}\n`;
-  systemContext += "Ensure visual consistency with the provided character/item designs and the chosen art style. Apply the provided pose if applicable.";
+    systemContext += `\nUser Instruction: ${prompt}\n`;
+    systemContext += "Ensure visual consistency with the provided character/item designs and the chosen art style. Apply the provided pose if applicable.";
 
-  const parts: any[] = [{ text: systemContext }];
+    const parts: any[] = [{ text: systemContext }];
 
-  // Add images to the payload
-  referenceImages.forEach((img) => {
-    parts.push({
-      inlineData: {
-        mimeType: img.mimeType,
-        data: img.data
+    referenceImages.forEach((img) => {
+      parts.push({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.data
+        }
+      });
+    });
+
+    logger.info("Sending composition request to Gemini", { model });
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: { parts },
+      config: {
+        imageConfig: {
+          aspectRatio: aspectRatio, 
+        }
       }
     });
-  });
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: { parts },
-    config: {
-      imageConfig: {
-        aspectRatio: aspectRatio, 
-        // imageSize is not supported in gemini-2.5-flash-image
+    for (const part of response.candidates?.[0]?.content?.parts || []) {
+      if (part.inlineData) {
+        logger.success("Composition Generation Successful");
+        return part.inlineData.data;
       }
     }
-  });
 
-  for (const part of response.candidates?.[0]?.content?.parts || []) {
-    if (part.inlineData) {
-      return part.inlineData.data;
-    }
+    const noDataError = "No composite image data received from Gemini.";
+    logger.error(noDataError, { response });
+    throw new Error(noDataError);
+
+  } catch (error: any) {
+    logger.error("Gemini Composition Error", { 
+      message: error.message, 
+      status: error.status, 
+      details: error 
+    });
+    throw error;
   }
-
-  throw new Error("No composite image data received from Gemini.");
 };

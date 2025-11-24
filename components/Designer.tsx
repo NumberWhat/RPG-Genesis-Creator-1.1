@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import { Asset, AssetType, AspectRatio, ArtStyle } from '../types';
 import { generateAssetImage } from '../services/geminiService';
 import { Button } from './Button';
+import { logger } from '../services/logger';
 import { Upload, Wand2, Check, Trash2, Image as ImageIcon, Plus } from 'lucide-react';
 
 interface DesignerProps {
@@ -57,12 +58,8 @@ export const Designer: React.FC<DesignerProps> = ({ onSaveAsset }) => {
       // Update the workspace with the result
       setActiveImage(newImageData);
       
-      // Auto-save removed. User must explicitly click "Accept".
-
     } catch (error: any) {
-      console.error("Generation failed", error);
-      const msg = error.message || "Unknown error occurred";
-      alert(`Generation failed: ${msg}`);
+      logger.error("Generation failed", { error: error.message, details: error });
     } finally {
       setIsGenerating(false);
     }
@@ -94,7 +91,8 @@ export const Designer: React.FC<DesignerProps> = ({ onSaveAsset }) => {
       promptUsed: prompt
     });
     
-    alert("Asset accepted and saved to library!");
+    logger.success("Asset accepted and saved to library", { name: saveName, type: assetType });
+    
     // Optional: Clear name after save, but keep image for further iteration
     if (!name) setName(''); 
   };
@@ -112,6 +110,7 @@ export const Designer: React.FC<DesignerProps> = ({ onSaveAsset }) => {
         mimeType: file.type,
         url: result
       });
+      logger.info("Image uploaded to workspace", { fileName: file.name, type: file.type });
     };
     reader.readAsDataURL(file);
   };
@@ -120,6 +119,7 @@ export const Designer: React.FC<DesignerProps> = ({ onSaveAsset }) => {
     if (confirm("Are you sure you want to discard this image?")) {
         setActiveImage(null);
         if (fileInputRef.current) fileInputRef.current.value = '';
+        logger.info("Workspace image discarded");
     }
   };
 
@@ -127,6 +127,7 @@ export const Designer: React.FC<DesignerProps> = ({ onSaveAsset }) => {
     if (confirm("Clear workspace to start new?")) {
       setActiveImage(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
+      logger.info("Workspace cleared for new project");
     }
   };
 

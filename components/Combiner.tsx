@@ -3,6 +3,7 @@ import { Asset, AssetType, AspectRatio, ArtStyle } from '../types';
 import { AssetCard } from './AssetCard';
 import { Button } from './Button';
 import { generateCompositeImage } from '../services/geminiService';
+import { logger } from '../services/logger';
 import { Layers, Sparkles, RefreshCw, Upload, Trash2, X } from 'lucide-react';
 
 interface CombinerProps {
@@ -69,11 +70,10 @@ export const Combiner: React.FC<CombinerProps> = ({ assets, onAddAsset, onDelete
       
       const mimeType = getMimeTypeFromBase64(base64Data);
       setResultImage(`data:${mimeType};base64,${base64Data}`);
+      logger.success("Composite image generated successfully");
 
     } catch (error: any) {
-      console.error("Combination failed", error);
-      const msg = error.message || "Unknown error occurred";
-      alert(`Combination failed: ${msg}`);
+      logger.error("Combination failed", { error: error.message, details: error });
     } finally {
       setIsGenerating(false);
     }
@@ -102,6 +102,7 @@ export const Combiner: React.FC<CombinerProps> = ({ assets, onAddAsset, onDelete
         tags: ['imported'],
         promptUsed: 'Imported manually'
       });
+      logger.info("Asset imported manually", { fileName: file.name });
     };
     reader.readAsDataURL(file);
     
@@ -127,6 +128,7 @@ export const Combiner: React.FC<CombinerProps> = ({ assets, onAddAsset, onDelete
         ...editingAsset,
         tags: editTags.split(',').map(t => t.trim()).filter(t => t)
       });
+      logger.info("Asset tags updated", { assetId: editingAsset.id });
       setEditingAsset(null);
     }
   };

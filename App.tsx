@@ -1,15 +1,22 @@
+
 import React, { useState, useEffect } from 'react';
 import { Designer } from './components/Designer';
 import { Combiner } from './components/Combiner';
+import { Console } from './components/Console';
 import { Asset } from './types';
 import { loadAssets, saveAsset, deleteAsset } from './services/db';
-import { PenTool, Layers, Database, Settings, X, Key, Save, Trash2 } from 'lucide-react';
+import { logger, LogEntry } from './services/logger';
+import { PenTool, Layers, Database, Settings, X, Key, Save, Trash2, SquareTerminal } from 'lucide-react';
 import { Button } from './components/Button';
 
 const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'designer' | 'combiner'>('designer');
+  const [activeTab, setActiveTab] = useState<'designer' | 'combiner' | 'console'>('designer');
   const [assets, setAssets] = useState<Asset[]>([]);
   
+  // Console & Logging State
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [unreadErrors, setUnreadErrors] = useState(0);
+
   // Settings State
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState('');
@@ -17,37 +24,60 @@ const App: React.FC = () => {
 
   // Initialize and load assets & settings
   useEffect(() => {
+    // Subscribe to Logger
+    const unsubscribeLogger = logger.subscribe((log) => {
+      setLogs(prev => [...prev, log]);
+      if (log.level === 'error' && activeTab !== 'console') {
+        setUnreadErrors(prev => prev + 1);
+      }
+    });
+
     const init = async () => {
+      logger.info("Application starting...");
+      
       // Migration: Check if there are assets in localStorage from previous version
       const localData = localStorage.getItem('rpg_assets');
       if (localData) {
         try {
-          console.log("Migrating assets from localStorage to IndexedDB...");
+          logger.info("Migrating assets from localStorage to IndexedDB...");
           const parsed = JSON.parse(localData) as Asset[];
           for (const a of parsed) {
             await saveAsset(a);
           }
           localStorage.removeItem('rpg_assets'); // Clear localStorage after migration
-          console.log("Migration complete.");
+          logger.success("Migration complete.");
         } catch (e) {
-          console.error("Migration failed", e);
+          logger.error("Migration failed", e);
         }
       }
 
       // Load all assets from IndexedDB
       const dbAssets = await loadAssets();
       setAssets(dbAssets);
+      logger.info(`Loaded ${dbAssets.length} assets from database.`);
 
       // Check for custom API key
       const storedKey = localStorage.getItem('rpg_genesis_api_key');
       if (storedKey) {
         setApiKeyInput(storedKey);
         setHasCustomKey(true);
+        logger.info("Custom API Key detected.");
       }
     };
 
     init();
+
+    return () => {
+      unsubscribeLogger();
+    };
   }, []);
+
+  // Reset unread errors when switching to console
+  useEffect(() => {
+    if (activeTab === 'console') {
+      setUnreadErrors(0);
+    }
+  }, [activeTab]);
 
   const handleSaveAsset = async (newAssetData: Omit<Asset, 'id' | 'createdAt'>) => {
     const newAsset: Asset = {
@@ -61,8 +91,9 @@ const App: React.FC = () => {
       await saveAsset(newAsset);
       // Then update UI state
       setAssets(prev => [newAsset, ...prev]);
+      logger.success("Asset saved successfully", { name: newAsset.name, id: newAsset.id });
     } catch (e) {
-      console.error("Failed to save asset to DB", e);
+      logger.error("Failed to save asset to DB", e);
       alert("Failed to save asset. Database might be full or unavailable.");
     }
   };
@@ -71,8 +102,9 @@ const App: React.FC = () => {
     try {
       await saveAsset(updatedAsset); // upsert in DB
       setAssets(prev => prev.map(a => a.id === updatedAsset.id ? updatedAsset : a));
+      logger.success("Asset updated", { id: updatedAsset.id });
     } catch (e) {
-      console.error("Failed to update asset", e);
+      logger.error("Failed to update asset", e);
       alert("Failed to update asset.");
     }
   };
@@ -82,8 +114,9 @@ const App: React.FC = () => {
       try {
         await deleteAsset(id);
         setAssets(prev => prev.filter(a => a.id !== id));
+        logger.success("Asset deleted", { id });
       } catch (e) {
-        console.error("Failed to delete asset", e);
+        logger.error("Failed to delete asset", e);
       }
     }
   };
@@ -97,8 +130,9 @@ const App: React.FC = () => {
           await deleteAsset(id);
         }
         setAssets(prev => prev.filter(a => !ids.includes(a.id)));
+        logger.success("Batch delete successful", { count: ids.length, ids });
       } catch (e) {
-        console.error("Failed to delete assets", e);
+        logger.error("Failed to delete assets", e);
         alert("An error occurred while deleting assets.");
       }
     }
@@ -109,6 +143,7 @@ const App: React.FC = () => {
     if (apiKeyInput.trim()) {
       localStorage.setItem('rpg_genesis_api_key', apiKeyInput.trim());
       setHasCustomKey(true);
+      logger.info("New API Key saved");
       alert("API Key saved securely to local storage.");
       setIsSettingsOpen(false);
     }
@@ -118,6 +153,7 @@ const App: React.FC = () => {
     localStorage.removeItem('rpg_genesis_api_key');
     setApiKeyInput('');
     setHasCustomKey(false);
+    logger.info("API Key removed");
     alert("Custom API Key removed. Reverting to default key.");
   };
 
@@ -162,6 +198,24 @@ const App: React.FC = () => {
               <span className="absolute top-2 right-2 w-2 h-2 bg-blue-500 rounded-full"></span>
             )}
           </button>
+
+          <button 
+            onClick={() => setActiveTab('console')}
+            className={`p-3 rounded-xl transition-all duration-200 group relative ${
+              activeTab === 'console' 
+                ? 'bg-slate-800 text-blue-400 shadow-inner' 
+                : 'text-slate-500 hover:text-slate-200 hover:bg-slate-800/50'
+            }`}
+            title="Console"
+          >
+            <SquareTerminal className="w-6 h-6" />
+            <span className="absolute left-full ml-2 px-2 py-1 bg-black text-xs rounded opacity-0 group-hover:opacity-100 whitespace-nowrap z-50 pointer-events-none transition-opacity">
+              Console
+            </span>
+            {unreadErrors > 0 && (
+              <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse"></span>
+            )}
+          </button>
         </nav>
 
         {/* Bottom Sidebar Actions */}
@@ -195,13 +249,11 @@ const App: React.FC = () => {
 
         <div className="absolute inset-0 pointer-events-none bg-gradient-to-b from-slate-900/0 via-slate-900/0 to-slate-900/50" />
         
-        {/* We keep both components mounted to preserve their internal state (inputs, selections) */}
-        {/* Designer Tab */}
+        {/* We keep components mounted to preserve their internal state */}
         <div className={`h-full w-full relative z-10 ${activeTab === 'designer' ? 'block' : 'hidden'}`}>
            <Designer onSaveAsset={handleSaveAsset} />
         </div>
 
-        {/* Combiner Tab */}
         <div className={`h-full w-full relative z-10 ${activeTab === 'combiner' ? 'block' : 'hidden'}`}>
            <Combiner 
             assets={assets} 
@@ -210,6 +262,10 @@ const App: React.FC = () => {
             onUpdateAsset={handleUpdateAsset}
             onBulkDelete={handleBulkDelete}
            />
+        </div>
+
+        <div className={`h-full w-full relative z-10 ${activeTab === 'console' ? 'block' : 'hidden'}`}>
+           <Console logs={logs} onClear={() => setLogs([])} />
         </div>
       </main>
 
